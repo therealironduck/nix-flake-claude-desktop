@@ -1,0 +1,138 @@
+name: Update Claude Desktop
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+env:
+  FAILURE_LABEL: update-failure
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      updated: ${{ steps.update.outputs.updated }}
+      version: ${{ steps.update.outputs.version }}
+      old_version: ${{ steps.update.outputs.old_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Check for a new version
+        id: update
+        run: ./scripts/update.sh
+      - name: Upload updated sources.json
+        if: steps.update.outputs.updated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sources
+          path: sources.json
+
+  build:
+    needs: check
+    if: needs.check.outputs.updated == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sources
+      - uses: cachix/install-nix-action@v31
+      - name: Build
+        run: nix build .#claude-desktop -L
+      - name: Check shared libraries
+        run: ./scripts/check-libs.sh result
+
+  pull-request:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sources
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: update/claude-desktop
+          delete-branch: true
+          commit-message: "claude-desktop: ${{ needs.check.outputs.old_version }} -> ${{ needs.check.outputs.version }}"
+          title: "claude-desktop: ${{ needs.check.outputs.old_version }} -> ${{ needs.check.outputs.version }}"
+          body: |
+            Automatic update of Claude Desktop from `${{ needs.check.outputs.old_version }}` to `${{ needs.check.outputs.version }}`.
+
+            Built successfully on x86_64-linux and aarch64-linux in [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+          labels: automated-update
+
+  close-failure-issue:
+    needs: [check, build, pull-request]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close open failure issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: issues } = await github.rest.issues.listForRepo({
+              ...context.repo, state: 'open', labels: process.env.FAILURE_LABEL,
+            });
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            for (const issue of issues) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: issue.number,
+                body: `The update workflow succeeded again in [this run](${runUrl}). Closing.`,
+              });
+              await github.rest.issues.update({
+                ...context.repo, issue_number: issue.number, state: 'closed',
+              });
+            }
+
+  report-failure:
+    needs: [check, build, pull-request]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update failure issue
+        uses: actions/github-script@v7
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        with:
+          script: |
+            const label = process.env.FAILURE_LABEL;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const version = process.env.VERSION || 'unknown';
+            const body = `The automatic update of Claude Desktop failed (target version: \`${version}\`).\n\nRun: ${runUrl}`;
+
+            try {
+              await github.rest.issues.getLabel({ ...context.repo, name: label });
+            } catch {
+              await github.rest.issues.createLabel({ ...context.repo, name: label, color: 'd73a4a' });
+            }
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              ...context.repo, state: 'open', labels: label,
+            });
+            if (issues.length > 0) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body });
+            } else {
+              await github.rest.issues.create({
+                ...context.repo,
+                title: 'Automatic Claude Desktop update failed',
+                body,
+                labels: [label],
+                assignees: [context.repo.owner],
+              });
+            }
