@@ -29,7 +29,11 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - name: Check for a new version
         id: update
-        run: ./scripts/update.sh
+        # Tools come from the flake's pinned nixpkgs; the runner has no nix channel for nix-shell.
+        run: >-
+          nix shell --inputs-from .
+          nixpkgs#bash nixpkgs#curl nixpkgs#jq nixpkgs#coreutils nixpkgs#gawk
+          --command bash ./scripts/update.sh
       - name: Upload updated sources.json
         if: steps.update.outputs.updated == 'true'
         uses: actions/upload-artifact@v4
@@ -126,11 +130,19 @@ jobs:
             if (issues.length > 0) {
               await github.rest.issues.createComment({ ...context.repo, issue_number: issues[0].number, body });
             } else {
-              await github.rest.issues.create({
+              const issue = {
                 ...context.repo,
                 title: 'Automatic Claude Desktop update failed',
                 body,
                 labels: [label],
-                assignees: [context.repo.owner],
-              });
+              };
+              // Assign whoever triggered the run (for scheduled runs: whoever last edited the
+              // schedule) so GitHub notifies them. Organizations can't be assignees, and some
+              // users can't be assigned, so fall back to an unassigned issue.
+              try {
+                await github.rest.issues.create({ ...issue, assignees: [context.actor] });
+              } catch (error) {
+                core.warning(`Could not assign ${context.actor}: ${error.message}`);
+                await github.rest.issues.create(issue);
+              }
             }
