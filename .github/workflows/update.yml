@@ -9,6 +9,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+  actions: write # to start CI on the update PR
 
 concurrency:
   group: update
@@ -67,6 +68,7 @@ jobs:
         with:
           name: sources
       - name: Open pull request
+        id: cpr
         uses: peter-evans/create-pull-request@v7
         with:
           branch: update/claude-desktop
@@ -78,6 +80,13 @@ jobs:
 
             Built successfully on x86_64-linux and aarch64-linux in [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
           labels: automated-update
+      # PRs opened with GITHUB_TOKEN don't trigger ci.yml, but the required status checks must
+      # report on the PR. Starting CI by hand on the PR branch is allowed and attaches the checks.
+      - name: Run CI on the pull request
+        if: steps.cpr.outputs.pull-request-head-sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --repo "${{ github.repository }}" --ref update/claude-desktop
 
   close-failure-issue:
     needs: [check, build, pull-request]

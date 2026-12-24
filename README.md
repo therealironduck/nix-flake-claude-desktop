@@ -95,10 +95,15 @@ nix flake check -L   # builds the package and checks its shared libraries
 
 - `.github/workflows/update.yml` runs daily at 04:17 UTC (and on demand): update check, then build and library check on
   `ubuntu-latest` and `ubuntu-24.04-arm`, then a PR on branch `update/claude-desktop`.
-  - On failure it opens or comments on an issue labelled `update-failure` and assigns the repo owner, so GitHub
-    emails you. The next successful run closes it.
+  - On failure it opens or comments on an issue labelled `update-failure` and assigns whoever triggered the run
+    (for the daily run: whoever last edited the schedule), so GitHub emails them. The next successful run closes it.
   - Repo setting needed: *Settings, then Actions, then General, then Workflow permissions*: enable **"Allow GitHub
     Actions to create and approve pull requests"**.
-  - PRs opened with the default `GITHUB_TOKEN` don't trigger `ci.yml`. That's why the update workflow builds before it
-    opens the PR.
+  - PRs opened with the default `GITHUB_TOKEN` don't trigger `ci.yml` on their own, so the update workflow starts
+    CI on the PR branch itself. Its checks are required before merging (see below).
 - `.github/workflows/ci.yml` runs `nix flake check` and the build on pushes and PRs.
+
+### Branch protection
+
+A ruleset on `main` requires a pull request and both CI checks (`build (ubuntu-latest)` and
+`build (ubuntu-24.04-arm)`) to pass before merging. Direct pushes to `main` are blocked.
