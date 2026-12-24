@@ -150,6 +150,7 @@ stdenv.mkDerivation (finalAttrs: {
           libGL
           libglvnd
           libpulseaudio
+          libsecret # loaded at runtime to reach the keyring
           pipewire
           vulkan-loader
         ]
