@@ -36,9 +36,20 @@
         default = claude-desktop;
       });
 
-      checks = forAllSystems (pkgs: {
-        package = self.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop;
-      });
+      checks = forAllSystems (
+        pkgs:
+        let
+          package = self.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop;
+        in
+        {
+          inherit package;
+          # Every bundled binary and library must find all of its shared libraries.
+          libs = pkgs.runCommand "claude-desktop-check-libs" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
+            bash ${./scripts/check-libs.sh} ${package}
+            touch $out
+          '';
+        }
+      );
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };

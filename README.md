@@ -88,7 +88,7 @@ environment.systemPackages = [ pkgs.claude-desktop ];
 
 ```sh
 ./scripts/update.sh   # needs nix; fetches the apt index and rewrites sources.json if there's a new version
-nix build .#claude-desktop -L && ./scripts/check-libs.sh result
+nix flake check -L   # builds the package and checks its shared libraries
 ```
 
 ### Automation

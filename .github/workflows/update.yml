@@ -51,10 +51,8 @@ jobs:
         with:
           name: sources
       - uses: cachix/install-nix-action@v31
-      - name: Build
-        run: nix build .#claude-desktop -L
-      - name: Check shared libraries
-        run: ./scripts/check-libs.sh result
+      - name: Build and check shared libraries
+        run: nix flake check -L
 
   pull-request:
     needs: [check, build]
